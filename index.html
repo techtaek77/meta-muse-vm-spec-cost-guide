@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>메타 뮤즈에 "너 VM 사양 알려줘" 물어봤더니 — 가입자 수백만 명에게 리눅스 컴퓨터 1대씩 주고도 서버비가 안 터지는 비밀</title>
+  <meta name="description" content="메타 뮤즈(Meta Muse)에 직접 VM 사양을 물어본 실제 캡처(공유 1.5코어·6GiB / VM 내부 4코어·7.8GiB / AMD EPYC 126코어 / 디스크 150G 중 543M)를 뜯어보며, microVM 슬립·오버커밋·씬 프로비저닝으로 서버비를 깎는 클라우드 비밀을 쉽게 풀어봅니다." />
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #FFFDF7;
+      --card: #FFFFFF;
+      --ink: #1E2430;
+      --muted: #5A6475;
+      --border: #E6DFD1;
+      --teal: #0F9D9A;
+      --teal-soft: #E9FBF9;
+      --teal-border: #AEEBE6;
+      --coral: #E85D4A;
+      --coral-soft: #FFF0ED;
+      --coral-border: #F7C2B9;
+      --amber: #D9822B;
+      --amber-soft: #FFF6E8;
+      --purple: #7C4DFF;
+      --purple-soft: #F3EEFF;
+      --purple-border: #D5C4FF;
+      --blue: #2F6FED;
+      --blue-soft: #EEF4FF;
+      --green: #169C63;
+      --green-soft: #EAF9F2;
+      --shadow: 0 10px 30px rgba(30, 36, 48, 0.06);
+      --radius: 22px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      word-break: keep-all;
+      overflow-wrap: anywhere;
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.78;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 36px 20px 96px; }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    .badge { padding: 5px 13px; border-radius: 999px; font-size: 13px; font-weight: 700; border: 1.5px solid var(--border); background: var(--card); }
+    .badge.teal { background: var(--teal-soft); border-color: var(--teal-border); color: #0B6E6C; }
+    .badge.coral { background: var(--coral-soft); border-color: var(--coral-border); color: #B83827; }
+    .badge.purple { background: var(--purple-soft); border-color: var(--purple-border); color: #532BC7; }
+
+    h1 { font-size: clamp(26px, 4.2vw, 38px); line-height: 1.28; margin: 0 0 14px; letter-spacing: -0.025em; }
+    .subtitle { font-size: 17px; color: var(--muted); margin: 0 0 24px; }
+    h2 { font-size: clamp(21px, 3vw, 27px); line-height: 1.34; margin: 0 0 14px; letter-spacing: -0.02em; }
+    h3 { font-size: 18px; margin: 22px 0 8px; }
+    p { margin: 0 0 14px; }
+    p:last-child { margin-bottom: 0; }
+    code { background: #F5F0E4; padding: 2px 6px; border-radius: 6px; font-size: 0.92em; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+    .card {
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px;
+      margin-bottom: 26px;
+      box-shadow: var(--shadow);
+    }
+    .tag {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--teal-soft);
+      color: #0B6E6C;
+      margin-bottom: 10px;
+    }
+    .tag.coral { background: var(--coral-soft); color: #B83827; }
+    .tag.amber { background: var(--amber-soft); color: #9A5512; }
+    .tag.purple { background: var(--purple-soft); color: #532BC7; }
+    .tag.blue { background: var(--blue-soft); color: #1E4FD6; }
+
+    .tldr {
+      background: linear-gradient(135deg, #E9FBF9 0%, #FFFDF7 52%, #FFF6E8 100%);
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      padding: 22px 24px;
+      margin: 0 0 24px;
+    }
+    .tldr-label { font-size: 12px; font-weight: 800; color: #0B6E6C; letter-spacing: 0.06em; margin-bottom: 8px; }
+    .tldr ul { margin: 10px 0 0; padding-left: 20px; }
+    .tldr li { margin: 5px 0; }
+
+    figure {
+      margin: 18px 0 22px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1.5px solid var(--border);
+      background: #FAF7F0;
+    }
+    figure img { display: block; width: 100%; height: auto; }
+    figcaption { font-size: 14px; color: var(--muted); padding: 11px 16px; border-top: 1px solid var(--border); }
+
+    /* Capture Evidence Frame */
+    .evidence-grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; align-items: start; margin: 16px 0; }
+    .capture-frame {
+      border-radius: 18px;
+      overflow: hidden;
+      border: 2px solid #2A3140;
+      background: #14171F;
+      box-shadow: 0 12px 28px rgba(20, 23, 31, 0.16);
+    }
+    .capture-frame img { display: block; width: 100%; height: auto; }
+    .capture-cap { font-size: 12.5px; color: #C5CDD9; padding: 9px 12px; background: #1E2430; }
+
+    .callout {
+      background: #FAF7F0;
+      border-left: 4px solid var(--amber);
+      border-radius: 0 14px 14px 0;
+      padding: 14px 18px;
+      margin: 16px 0;
+      font-size: 15px;
+    }
+    .callout.teal { background: var(--teal-soft); border-left-color: var(--teal); }
+    .callout.coral { background: var(--coral-soft); border-left-color: var(--coral); }
+    .callout.purple { background: var(--purple-soft); border-left-color: var(--purple); }
+
+    .veloki-say {
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      background: var(--amber-soft);
+      border: 1.5px solid #F5D5A7;
+      border-radius: 16px;
+      padding: 14px 18px;
+      margin: 18px 0;
+      font-size: 15px;
+    }
+    .veloki-say .icon {
+      flex: none;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #fff;
+      border: 1.5px solid #F5D5A7;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      font-size: 13px;
+      color: #9A5512;
+    }
+
+    /* Interactive 1: Spec Decoder */
+    .spec-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+    .spec-chip {
+      cursor: pointer;
+      border: 1.5px solid var(--border);
+      background: #FAF7F0;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 800;
+      padding: 8px 13px;
+      border-radius: 12px;
+      transition: all 0.15s ease;
+    }
+    .spec-chip:hover { border-color: var(--ink); }
+    .spec-chip.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .spec-card {
+      border: 1.5px solid var(--teal-border);
+      background: linear-gradient(180deg, #F3FCFB 0%, #FFFFFF 42%);
+      border-radius: 16px;
+      padding: 18px 20px;
+    }
+    .spec-raw {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      background: #1E2430;
+      color: #71F6D2;
+      padding: 4px 10px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .spec-title { font-size: 17px; font-weight: 800; margin-bottom: 8px; color: #0B6E6C; }
+    .spec-why { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 14.5px; color: #2D3545; }
+
+    /* Interactive 2: Cost Simulator */
+    .calc-box {
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      background: #FAF7F0;
+      margin: 18px 0;
+    }
+    .slider-row { margin: 14px 0; }
+    .slider-head { display: flex; justify-content: space-between; font-size: 14.5px; font-weight: 800; margin-bottom: 6px; }
+    .slider-head span.val { color: var(--blue); font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--teal); cursor: pointer; }
+    .cost-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 16px; }
+    .cost-card { background: #fff; border: 1.5px solid var(--border); border-radius: 16px; padding: 16px 18px; }
+    .cost-card.old { border-color: var(--coral-border); background: linear-gradient(180deg, #FFF7F5 0%, #FFFFFF 45%); }
+    .cost-card.new { border-color: var(--teal-border); background: linear-gradient(180deg, #F1FCFB 0%, #FFFFFF 45%); }
+    .cost-label { font-size: 13px; font-weight: 800; color: var(--muted); }
+    .cost-num { font-size: clamp(22px, 3.2vw, 30px); font-weight: 900; margin: 6px 0; font-variant-numeric: tabular-nums; }
+    .cost-card.old .cost-num { color: #B83827; }
+    .cost-card.new .cost-num { color: #0B6E6C; }
+    .cost-sub { font-size: 13.5px; color: var(--muted); }
+    .cost-ratio {
+      margin-top: 14px;
+      padding: 13px 16px;
+      border-radius: 12px;
+      background: var(--green-soft);
+      border: 1.5px solid #9EE0C0;
+      color: #0B5D38;
+      font-size: 14.5px;
+      font-weight: 800;
+    }
+    .calc-note { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; margin: 16px 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 580px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 11px 12px; text-align: left; vertical-align: top; }
+    th { background: #FAF7F0; font-weight: 800; }
+    tr.pick td { background: var(--teal-soft); }
+
+    details.faq-item {
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      margin: 10px 0;
+      background: #fff;
+    }
+    details.faq-item summary {
+      cursor: pointer;
+      padding: 14px 18px;
+      font-weight: 800;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    details.faq-item summary::-webkit-details-marker { display: none; }
+    details.faq-item summary::after { content: "+"; font-size: 18px; color: var(--muted); }
+    details.faq-item[open] summary::after { content: "−"; }
+    details.faq-item .faq-body { padding: 0 18px 16px; font-size: 15px; color: #2F3747; }
+
+    .src li { margin: 5px 0; font-size: 14px; color: var(--muted); }
+    .src a { color: var(--blue); text-decoration: none; }
+    .src a:hover { text-decoration: underline; }
+    footer { font-size: 13px; color: var(--muted); text-align: center; margin-top: 32px; }
+
+    @media (max-width: 740px) {
+      .card { padding: 20px 18px; }
+      .evidence-grid, .cost-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="badge-row">
+    <span class="badge teal">메타 뮤즈 (Meta Muse) 인프라 실측</span>
+    <span class="badge purple">microVM · 서버비의 비밀</span>
+    <span class="badge coral">직접 물어본 VM 사양</span>
+    <span class="badge">2026-12-11</span>
+  </div>
+
+  <h1>메타 뮤즈에 "너 VM 사양 알려줘" 물어봤더니 — 가입자 수백만 명에게 리눅스 컴퓨터 1대씩 주고도 서버비가 안 터지는 비밀</h1>
+  <p class="subtitle">피클은 국내 70만 명, 메타 뮤즈는 글로벌 1,000만 명을 넘겼습니다. 사람마다 전용 리눅스 컴퓨터와 150GB 디스크를 하나씩 주면 메타라도 서버비로 망하지 않을까요? 직접 메타 뮤즈에게 VM 사양을 캐물어 받은 답장을 뜯어보니, 클라우드 엔지니어링의 비밀이 고스란히 찍혀 있었습니다.</p>
+
+  <div class="tldr">
+    <div class="tldr-label">핵심 3줄 요약</div>
+    <p>메타 뮤즈에 직접 <code>"너 vm 사양 상세히 알려줘"</code>라고 물어보니, <b>공유 1.5코어·6GB 할당량 / VM 내부 4코어·7.8GB / AMD EPYC 126코어 / 디스크 150GB 중 543MB 사용</b>이라는 놀라운 숫자가 나왔습니다.</p>
+    <ul>
+      <li><b>비밀 ① 접이식 캡슐 호텔(microVM 슬립)</b>: 내가 말을 걸지 않을 때는 내 리눅스 컴퓨터의 메모리를 얼려 재워두고(CPU·RAM 비용 0원), 부르는 순간 <b>0.5초 안팎으로 깨우는</b> microVM 구조라 24시간 월세를 내지 않습니다.</li>
+      <li><b>비밀 ② 헬스장 회원권(공유 오버커밋)</b>: 126코어 괴물 서버 CPU(AMD EPYC 9D25)를 수많은 유저가 '공유 1.5코어' 단위로 나눠 씁니다. 가입자 모두가 같은 초에 동시 작업하지 않기 때문입니다.</li>
+      <li><b>비밀 ③ 신용카드 한도(씬 프로비저닝)</b>: 디스크가 150GB로 보이지만 실제 차지하는 공간은 딱 <b>543MB</b>입니다. 150GB는 최대 한도일 뿐, 실제 서버 디스크는 쓴 만큼만 씁니다.</li>
+    </ul>
+  </div>
+
+  <figure>
+    <img src="./images/01-hero-folding-room.jpg" alt="수많은 캡슐 서랍이 쌓인 클라우드 벽 앞에서 0.5초 만에 펼쳐진 미니 작업실에서 고개를 빼꼼 내민 뮤즈-벨로키" />
+    <figcaption>1,000만 명에게 각각 원룸(일반 EC2)을 24시간 월세 내고 빌려주는 게 아닙니다. 부를 때만 0.5초 만에 펴지는 '접이식 캡슐 작업실(microVM)'입니다.</figcaption>
+  </figure>
+
+  <!-- 1. 실제 캡처 공개 + 클릭 해부기 -->
+  <section class="card">
+    <span class="tag coral">1. 직접 물어본 메타 뮤즈 VM 사양 실측</span>
+    <h2>캡처 한 장에 클라우드 교과서가 통째로 들어 있었다</h2>
+    <p>실행형 AI 비서가 "유저마다 독립된 리눅스 컴퓨터를 준다"고 말하면, 클라우드 아키텍트 입장에선 가장 먼저 이 질문이 떠오릅니다. <i>"도대체 어떤 사양을 주길래 수백만 명을 감당하지?"</i> 그래서 메타 뮤즈 앱에 직접 <b>"너 vm 사양 상세히 알려줘"</b>라고 물어봤습니다. 돌아온 답장은 뜻밖에도 아주 솔직했고, 숫자 하나하나가 서버비를 아끼는 결정적 단서였습니다.</p>
+
+    <div class="evidence-grid">
+      <div class="capture-frame">
+        <img src="./images/00-muse-vm-spec-capture.jpg" alt="메타 뮤즈 앱에 너 vm 사양 상세히 알려줘라고 질문해 받은 실제 응답 화면 캡처" />
+        <div class="capture-cap">▲ 2026-12-11 메타 뮤즈 앱 실제 응답 캡처 (원본 보존)</div>
+      </div>
+      <div>
+        <div style="font-weight:800; font-size:15.5px; margin-bottom:6px;">🔍 아래 항목을 눌러 보면 쉬운 사람말로 번역해 드립니다</div>
+        <div class="spec-chips" id="spec-chips">
+          <button class="spec-chip active" data-spec="quota" type="button">공유 1.5코어 · 6 GiB</button>
+          <button class="spec-chip" data-spec="epyc" type="button">AMD EPYC 126코어 (4개 보임)</button>
+          <button class="spec-chip" data-spec="ram" type="button">총 7.8 GiB · 여유 980 MiB</button>
+          <button class="spec-chip" data-spec="swap" type="button">스왑 1.0 GiB</button>
+          <button class="spec-chip" data-spec="disk" type="button">/home/hatch 150G 중 543M</button>
+          <button class="spec-chip" data-spec="kernel" type="button">Linux 7.0.0 Secure VM</button>
+        </div>
+        <div class="spec-card" id="spec-card"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 왜 숫자가 두 개일까? -->
+  <section class="card">
+    <span class="tag blue">2. 첫 번째 미스터리: 1.5코어 vs 4코어</span>
+    <h2>위에는 '1.5코어·6GB'라는데, 밑에는 왜 '4코어·7.8GB'라고 나올까?</h2>
+    <p>캡처에서 제일 먼저 눈에 걸리는 대목은 숫자가 두 번 다르게 나온다는 점입니다. 위쪽 '런타임 할당량'은 <b>공유 1.5코어 · 6 GiB</b>인데, 아래쪽 'VM 안에서 보이는 사양'은 <b>4코어 · 7.8 GiB</b>입니다. AI가 헛소리를 한 걸까요? 아닙니다. 오히려 메타 뮤즈의 <b>이중 방(Secure VM 안의 컨테이너)</b> 구조를 정확히 보여주는 증거입니다.</p>
+    <p>쉽게 말해 메타가 나에게 배정한 투명 유리방(<code>Secure VM</code>) 전체 크기는 4코어·8GB짜리 방입니다. 그런데 그 방 안쪽에는 <code>systemd-nspawn</code>이라는 점선 울타리(컨테이너)가 하나 더 쳐져 있고, 실제 AI 엔진(<code>Hatch</code>)이 쓰는 책상에는 <b>최대 1.5코어·6GB까지만 쓰라는 상한선(cgroup 할당량)</b>이 걸려 있습니다.</p>
+
+    <figure>
+      <img src="./images/02-quota-vs-vm.jpg" alt="4칸짜리 투명 유리방 안에 점선 울타리로 나뉜 책상에서 일하는 뮤즈-벨로키와, 바깥쪽에서 남은 자원을 지키는 로봇 경비원" />
+      <figcaption>방 전체(VM)는 4코어·7.8GB지만, AI(뮤즈-벨로키) 책상엔 1.5코어·6GB 울타리가 쳐져 있습니다. 나머지 공간은 OS와 경비실(Sentinel)·금고(authd)·메모리 DB가 안전하게 씁니다.</figcaption>
+    </figure>
+
+    <div class="callout teal">
+      <b>왜 굳이 울타리를 나눠 놨을까?</b> AI가 웹 브라우저 탭을 30개 띄우거나 무한 루프 코드를 돌려서 메모리를 다 먹어버려도, 울타리 밖의 <b>Sentinel(보안 경비실)과 OS가 같이 뻗지 않도록 보호</b>하기 위해서입니다.
+    </div>
+  </section>
+
+  <!-- 3. 150GB 디스크의 비밀 -->
+  <section class="card">
+    <span class="tag purple">3. 두 번째 미스터리: 150GB 디스크의 마법</span>
+    <h2>1,000만 명 × 150GB면 1.5 엑사바이트인데, 메타는 디스크 값으로 안 망할까?</h2>
+    <p>캡처 맨 아래 줄을 보면 <code>/home/hatch 150G 중 149G 사용 가능, 사용량 543M</code>이라고 적혀 있습니다. 계산기를 두드려 보면 깜짝 놀랍니다. 가입자가 1,000만 명인데 사람마다 150GB짜리 SSD를 하나씩 떼어 주면 무려 <b>1,500 페타바이트(1.5 엑사바이트)</b>가 필요합니다. 아무리 메타라도 디스크 값만 천문학적으로 나갑니다.</p>
+    <p>여기서 클라우드의 오래된 마법인 <b>씬 프로비저닝(Thin Provisioning)</b>과 <b>Copy-on-Write(공용 이미지 공유)</b>가 등장합니다. 150GB는 실제 SSD를 미리 잘라 준 게 아니라, <b>"최대 150GB까지는 써도 돼"라는 가상 한도표</b>만 붙여 둔 것입니다. 비유하자면 은행이 고객 1,000만 명에게 한도 1,500만 원짜리 신용카드를 발급해 줬다고 해서, 금고에 현금 150조 원을 사람마다 묶어 두지 않는 것과 똑같습니다.</p>
+
+    <figure>
+      <img src="./images/03-thin-disk-credit.jpg" alt="거대한 150GB짜리 투명 빈 창고 한구석에 작은 도시락통(543MB) 하나만 달랑 들어있는 것을 뮤즈-벨로키가 가리키는 장면" />
+      <figcaption>150GB짜리 거대한 유리 창고를 배정받은 것처럼 보이지만, 실제 서버 디스크에서 차지하는 건 구석에 놓인 작은 도시락통(543MB) 하나뿐입니다.</figcaption>
+    </figure>
+
+    <div class="veloki-say">
+      <span class="icon">벨로키</span>
+      <div><b>게다가 리눅스 OS 원본도 1벌만 씁니다!</b> 1,000만 명이 똑같은 <code>Linux 7.0.0</code>과 크롬 브라우저를 쓰니까, 읽기 전용 OS 이미지는 데이터센터에 한 벌만 올려두고 공유합니다. 유저마다 따로 저장하는 건 내가 만든 파일과 대화 기록(543MB)뿐이죠.</div>
+    </div>
+  </section>
+
+  <!-- 4. 유휴 슬립 & 서버비 계산기 -->
+  <section class="card">
+    <span class="tag">4. 세 번째 비밀: 내가 안 쓸 땐 얼려 둔다 (microVM)</span>
+    <h2>24시간 월세 내는 원룸 vs 0.5초 만에 펴지는 캡슐 호텔</h2>
+    <p>AWS EC2나 Lightsail 같은 일반 클라우드 서버를 써 보신 분이라면 아실 겁니다. 4코어·8GB짜리 리눅스 서버를 24시간 켜 두면 한 달에 최소 20~40달러(약 3~5만 원)가 나갑니다. 가입자 100만 명에게 이걸 그대로 주면 <b>한 달 서버비만 수백억 원</b>이 터집니다.</p>
+    <p>메타 뮤즈(Cloud Hypervisor 기반 microVM)나 피클 같은 실행형 에이전트가 버티는 진짜 비결은 <b>'유휴 슬립(Hibernation) + 밀리초 스냅샷 복원'</b>입니다. 일반 사용자는 하루 24시간 중 AI 비서에게 일을 시키는 시간이 기껏해야 10~30분 남짓입니다. 나머지 23시간 반 동안은 내 VM의 메모리 상태를 스냅샷으로 얼려 디스크에 재워 두고(CPU·RAM 점유 0원), 내가 앱에서 말을 거는 순간 <b>0.5초 안팎으로 다시 깨워</b> 이어서 일합니다.</p>
+
+    <figure>
+      <img src="./images/04-sleep-wake-cost.jpg" alt="왼쪽은 얼음 캡슐 안에서 코드를 뽑고 쿨쿨 자는 뮤즈-벨로키, 오른쪽은 스마트폰 알림이 울리자 0.5초 만에 벌떡 일어나 노트북을 두드리는 장면" />
+      <figcaption>내가 말을 안 걸면 코드를 뽑고 쿨쿨 자면서 전기세(CPU·RAM)를 0원으로 만들고, 알림이 울리면 0.5초 만에 벌떡 일어나 방금 하던 작업을 이어갑니다.</figcaption>
+    </figure>
+
+    <!-- Interactive 2: Cost Simulator -->
+    <div class="calc-box">
+      <div style="font-weight:800; margin-bottom:4px;">🧮 100만~1,000만 명 서버비 비교 시뮬레이터 (교육용 추정치)</div>
+      <div style="font-size:13.5px; color:var(--muted);">가입자 수와 1인당 하루 평균 작업 시간을 움직여 보세요. 24시간 원룸(일반 VM)과 접이식 캡슐(microVM 슬립+오버커밋)의 비용 격차가 한눈에 보입니다.</div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>총 가입자 수</span><span class="val" id="val-users">100만 명</span></div>
+        <input type="range" id="sl-users" min="10" max="1000" step="10" value="100" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>1인당 하루 평균 AI 작업 시간</span><span class="val" id="val-mins">20분 / 일</span></div>
+        <input type="range" id="sl-mins" min="5" max="120" step="5" value="20" />
+      </div>
+
+      <div class="cost-grid">
+        <div class="cost-card old">
+          <div class="cost-label">일반 24시간 VM 방식 (1인당 월 $20 가정)</div>
+          <div class="cost-num" id="cost-old">$20,000,000 / 월</div>
+          <div class="cost-sub" id="cost-old-krw">약 280억 원 / 월 (안 써도 24시간 과금)</div>
+        </div>
+        <div class="cost-card new">
+          <div class="cost-label">microVM 슬립 + 공유 오버커밋 + 씬 디스크</div>
+          <div class="cost-num" id="cost-new">$410,000 / 월</div>
+          <div class="cost-sub" id="cost-new-krw">약 5.7억 원 / 월 (실제 깬 시간 + 543MB 스토리지만)</div>
+        </div>
+      </div>
+      <div class="cost-ratio" id="cost-ratio"></div>
+      <div class="calc-note">※ 이해를 돕기 위한 클라우드 정가 기반 교육용 추정 모델입니다(일반 VM 월 $20, microVM 활성 시간 비례 컴퓨팅 + 3배 오버커밋 + 씬 디스크 1GB당 월 $0.05 가정, 환율 1,400원 기준). 메타·피클의 실제 자체 데이터센터 원가와는 차이가 있으며, <b>LLM 추론(GPU) 토큰 비용은 별도</b>입니다.</div>
+    </div>
+  </section>
+
+  <!-- 5. 일반 VM vs 컨테이너 vs microVM 비교표 -->
+  <section class="card">
+    <span class="tag blue">5. 한눈에 비교하기</span>
+    <h2>왜 도커 컨테이너도 일반 VM도 아닌 'microVM'을 고를까?</h2>
+    <p>개발자라면 "그냥 도커(Docker) 컨테이너로 띄우면 더 싸고 빠르지 않나?"라고 물을 수 있습니다. 하지만 AI 에이전트는 남이 쓴 악성 웹페이지를 읽고 임의의 코드를 실행하기 때문에, 호스트 커널을 통째로 공유하는 일반 컨테이너만으로는 보안 격리가 불안합니다. 그래서 <b>VM 수준의 커널 격리 + 컨테이너 수준의 초고속 부팅</b>을 합친 <b>microVM(Cloud Hypervisor · Firecracker 계열)</b>이 2026년 AI 에이전트 인프라의 표준이 됐습니다.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>구분</th>
+            <th>부팅 속도</th>
+            <th>보안 격리 수준</th>
+            <th>수백만 명 운영 시 비용</th>
+            <th>AI 에이전트 적합도</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><b>일반 클라우드 VM</b> (EC2 등)</td>
+            <td>수십 초 ~ 1분+</td>
+            <td>높음 (독립 커널)</td>
+            <td>매우 비쌈 (24시간 상시 점유)</td>
+            <td>낮음 (느리고 비쌈)</td>
+          </tr>
+          <tr>
+            <td><b>일반 컨테이너</b> (Docker 등)</td>
+            <td>수십 ~ 수백 ms</td>
+            <td>보통 (호스트 커널 공유)</td>
+            <td>저렴함</td>
+            <td>주의 (탈출 시 타 유저 위험)</td>
+          </tr>
+          <tr class="pick">
+            <td><b>microVM</b> (Cloud Hypervisor · Firecracker)</td>
+            <td><b>수백 ms (스냅샷 복원)</b></td>
+            <td><b>높음 (유저별 독립 커널)</b></td>
+            <td><b>효율적 (유휴 슬립 + 오버커밋)</b></td>
+            <td><b>최적 (메타 뮤즈·클라우드 에이전트 표준)</b></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 6. 아키텍트의 현실 반론 -->
+  <section class="card">
+    <span class="tag coral">6. 아키텍트의 냉정한 시선: 그럼 공짜나 다름없을까?</span>
+    <h2>microVM이 만능은 아니다 — 진짜 무서운 청구서 3가지</h2>
+    <p>microVM과 유휴 슬립으로 컴퓨팅 단가를 수십 분의 일로 줄인 건 대단한 공학이지만, 클라우드 아키텍트 입장에서 보면 운영팀을 밤새우게 만드는 현실 숙제가 세 가지 남아 있습니다.</p>
+    <ul>
+      <li><b>첫째, 출근길 피크 타임(Thundering Herd)</b>: 오버커밋은 "사람들이 동시에 안 쓴다"는 가정에 기대고 있습니다. 만약 월요일 오전 9시에 수십만 명이 동시에 "내 메일 정리해 줘"를 누르면, 126코어 서버도 순간적으로 CPU 경합(Throttling)이 생겨 반응이 느려집니다. 그래서 피클이 초대권·일일 한도를 두고, 메타도 공유 1.5코어 상한을 걸어 둔 것입니다.</li>
+      <li><b>둘째, 크롬 브라우저는 메모리를 엄청나게 먹는다</b>: 캡처를 다시 보세요. 총 7.8 GiB 중 <b>사용 중 6.9 GiB, 여유 980 MiB</b>입니다. 아무것도 안 시켰는데도 리눅스 캐시 + 크롬 + 백그라운드 프로세스가 메모리를 꽉 채우고 있어, 1.0 GiB 스왑까지 달아 둔 상태입니다. AI 비서가 무거운 쇼핑몰 탭을 여러 개 열면 RAM이 가장 먼저 병목이 됩니다.</li>
+      <li><b>셋째, 진짜 큰 청구서는 VM이 아니라 GPU(추론 토큰)다</b>: microVM 비용을 아무리 깎아도, 그 안에서 멀티모달 LLM이 웹 화면을 보고 수십 번 생각하고 클릭하는 <b>GPU 추론 비용</b>이 훨씬 큽니다. 메타가 자체 모델(Muse Spark)을 밀고, 피클이 경량 오픈 모델을 섞어 라우팅하는 이유가 바로 여기에 있습니다.</li>
+    </ul>
+
+    <div class="veloki-say">
+      <span class="icon">벨로키</span>
+      <div><b>한 줄 결론:</b> 내 뮤즈에 150GB 디스크와 4코어가 찍혀 있다고 해서 "메타가 나한테 5만 원짜리 컴퓨터를 공짜로 줬네!"는 아닙니다. 정확히는 <b>"평소엔 543MB 도시락통만 보관해 두다가, 부를 때만 0.5초 만에 1.5코어 작업실을 펴 주는 초고효율 클라우드 마술"</b>입니다.</div>
+    </div>
+  </section>
+
+  <!-- 7. FAQ -->
+  <section class="card">
+    <span class="tag amber">7. 자주 묻는 질문 (FAQ)</span>
+    <h2>읽고 나면 딱 궁금해지는 3가지</h2>
+
+    <details class="faq-item" open>
+      <summary>Q. 나도 메타 뮤즈에 "너 VM 사양 알려줘" 물어보면 똑같이 나오나요?</summary>
+      <div class="faq-body">네, 메타 뮤즈는 본인 실행 환경의 리소스 정보를 조회해 답해 줄 수 있습니다. 다만 시점·지역·계정 등급·배치된 호스트 서버에 따라 CPU 모델(AMD EPYC 세대)이나 메모리 여유량, 현재 디스크 사용량은 조금씩 다르게 나올 수 있습니다.</div>
+    </details>
+
+    <details class="faq-item">
+      <summary>Q. 150GB 디스크가 있다는데, 거기에 내 큰 파일이나 영상을 올려두고 무료 클라우드처럼 써도 되나요?</summary>
+      <div class="faq-body">권장하지 않습니다. <code>/home/hatch</code>의 150GB는 AI 에이전트가 작업 중 임시 파일이나 브라우저 캐시를 넉넉히 쓸 수 있게 열어 둔 가상 한도이며, 영구 파일 백업용 클라우드 스토리지(Google Drive 등)가 아닙니다. 과도한 스토리지 점유나 비정상 용도 사용 시 정책 제한이나 초기화 대상이 될 수 있습니다.</div>
+    </details>
+
+    <details class="faq-item">
+      <summary>Q. 피클(Pickle)도 메타 뮤즈와 비슷한 microVM 방식을 쓰나요?</summary>
+      <div class="faq-body">공개된 자료 기준으로 피클 역시 유저별 독립 리눅스 샌드박스와 클라우드 브라우저, AWS Nitro Enclaves(TEE) 격리 구조를 사용합니다. 세부 하이퍼바이저 종류나 리소스 상한은 공개되지 않았지만, 수십만 명 이상에게 개인 샌드박스를 제공하려면 유휴 슬립·리소스 공유·일일 사용량 한도 같은 유사한 클라우드 비용 최적화 전략이 필수적입니다.</div>
+    </details>
+  </section>
+
+  <!-- 참고 자료 -->
+  <section class="card">
+    <span class="tag">참고 자료 및 출처</span>
+    <ul class="src">
+      <li>2026-12-11 메타 뮤즈(Meta Muse) 앱 직접 질의("너 vm 사양 상세히 알려줘") 실제 응답 캡처 — 런타임 할당량(공유 1.5코어·6 GiB), VM 내부 사양(Linux 7.0.0-56-generic, AMD EPYC 9D25 126-Core, 7.8 GiB RAM, 1.0 GiB Swap, `/home/hatch` 150G 중 543M)</li>
+      <li>Meta Muse 아키텍처 공개 자료 — Cloud Hypervisor microVM(Muse Secure VM), `systemd-nspawn` 런타임 셀(cgroup 격리), 전용 PostgreSQL 및 샌드박스 Chromium (2026년)</li>
+      <li>Cloud Hypervisor / AWS Firecracker microVM 공식 아키텍처 문서 — 스냅샷 복원(Snapshot/Restore), 씬 프로비저닝(Thin Provisioning), Copy-on-Write 스토리지 공유</li>
+      <li>TECHTAEK 전편: <a href="https://techtaek.com/meta-muse-account-password-security-surrogate-token-sentinel/" target="_blank" rel="noopener">메타 뮤즈(Meta Muse)에 내 계정 연결해도 될까? 비밀번호는 어디에 어떻게 저장될까?</a></li>
+      <li>TECHTAEK 전편: <a href="https://techtaek.com/meta-muse-vs-pickle-ai-agent-architecture-comparison/" target="_blank" rel="noopener">메타 뮤즈(Muse) vs 피클(Pickle), 둘 다 실행형 AI 비서인데 기술 구조는 어떻게 다를까?</a></li>
+    </ul>
+  </section>
+
+  <footer>TECHTAEK · 2026-12-11 · 직접 질의한 메타 뮤즈 VM 사양 캡처와 공개 클라우드 아키텍처 자료를 바탕으로 작성했습니다. · 글·뮤즈-벨로키 삽화(AI 생성) CC BY-NC-ND 4.0</footer>
+</div>
+
+<script>
+  // 1. VM 사양 클릭 해부기
+  const specData = {
+    quota: {
+      raw: 'CPU: 공유 1.5코어 · 메모리: 공유 6,144 MiB (6 GiB)',
+      title: '내 AI(Hatch)에게 쳐 둔 "책상 울타리" 크기',
+      body: '유리방 전체(VM)는 4코어·8GB지만, 실제 AI 에이전트가 쓰는 컨테이너에는 1.5코어·6GB 상한선(cgroup)이 걸려 있습니다. "공유"라는 말이 핵심인데, 나 혼자 1.5코어를 24시간 독점하는 게 아니라 안 쓸 땐 다른 유저와 나눠 쓰는 헬스장 회원권 방식입니다.',
+      why: '💰 서버비 비밀: 1.5코어 상한으로 한 명이 서버 전체를 독식하는 걸 막고, 공유(오버커밋)로 같은 서버에 훨씬 많은 유저를 얹습니다.'
+    },
+    epyc: {
+      raw: 'AMD EPYC 9D25 126-Core Processor, 4개 보임 (1소켓, 4코어)',
+      title: '일반 노트북이 아니라 126코어 데이터센터 괴물 CPU',
+      body: '우리가 쓰는 맥북·노트북은 보통 8~16코어지만, 메타 데이터센터의 물리 서버에는 CPU 한 알에 무려 126개의 코어가 들어 있습니다. 그중 가상 코어 4개를 내 VM에 비춰 주는 구조입니다.',
+      why: '💰 서버비 비밀: 물리 서버 1대(126코어)에 수십~수백 개의 microVM을 촘촘하게 얹어 전력·상면·장비 단가를 극한으로 낮춥니다.'
+    },
+    ram: {
+      raw: '메모리: 총 7.8 GiB, 사용 중 6.9 GiB, 여유 980 MiB 정도',
+      title: '왜 아무것도 안 시켰는데 6.9GB나 쓰고 있을까?',
+      body: 'VM 안에서는 리눅스 OS, 보안 경비실(Sentinel), 금고(hatch-authd), PostgreSQL 메모리 DB, 그리고 무거운 크롬 브라우저가 함께 돌아갑니다. 게다가 리눅스는 남은 메모리를 디스크 캐시(Page Cache)로 미리 당겨 쓰는 습성이 있어 실제 여유치가 980MiB로 보입니다.',
+      why: '⚠️ 아키텍트 포인트: 크롬 브라우저가 메모리를 가장 많이 잡아먹기 때문에, 안 쓸 때 메모리를 얼려 내리는(Hibernation) 기술이 없으면 RAM 값만으로도 감당이 안 됩니다.'
+    },
+    swap: {
+      raw: '스왑: 1.0 GiB',
+      title: '메모리가 꽉 찰 때를 대비한 1GB 비상 바구니',
+      body: '스왑(Swap)은 RAM이 순간적으로 꽉 찼을 때 덜 급한 데이터를 디스크 일부(1GB)로 잠시 옮겨 놓는 비상 공간입니다. 무거운 쇼핑몰 웹페이지를 열다가 메모리 부족(OOM)으로 VM이 튕기는 걸 막는 안전 쿠션입니다.',
+      why: '💰 서버비 비밀: 넉넉하게 16GB RAM을 퍼주는 대신, 8GB + 1GB 스왑으로 딱 필요한 최소 메모리만 배정해 단가를 아낍니다.'
+    },
+    disk: {
+      raw: '디스크: /home/hatch 150G 중 149G 사용 가능, 사용량 543M',
+      title: '150GB는 "신용카드 한도", 진짜 쓴 건 543MB 도시락통',
+      body: '씬 프로비저닝(Thin Provisioning)의 교과서 같은 숫자입니다. OS에게는 "150GB짜리 디스크야"라고 보여주지만, 실제 메타 데이터센터 SSD에서 차지하는 공간은 딱 내가 쓴 543MB뿐입니다.',
+      why: '💰 서버비 비밀: 1,000만 명 × 150GB = 1.5 엑사바이트지만, 실제 543MB만 계산하면 약 5.4 페타바이트로 스토리지 비용이 270분의 1 이하로 줄어듭니다!'
+    },
+    kernel: {
+      raw: '종류: Linux Secure VM · 커널: Linux 7.0.0-56-generic, x86_64',
+      title: '도커가 아니라 진짜 독립 커널을 가진 최신 리눅스 VM',
+      body: '일반 컨테이너는 호스트 서버의 커널을 여러 유저가 같이 써서 탈출 사고 위험이 있지만, 메타 뮤즈는 Cloud Hypervisor 기반 microVM으로 유저마다 독립된 최신 Linux 7.0 커널을 띄웁니다.',
+      why: '🛡️ 보안 + 비용 균형: 일반 VM처럼 안전하게 격리하면서도, microVM 특유의 밀리초 단위 스냅샷 복원으로 부팅 속도와 비용을 동시에 잡았습니다.'
+    }
+  };
+
+  const specChips = document.querySelectorAll('.spec-chip');
+  const specCard = document.getElementById('spec-card');
+  function renderSpec(key) {
+    const d = specData[key];
+    specChips.forEach(b => b.classList.toggle('active', b.dataset.spec === key));
+    specCard.innerHTML = `
+      <div class="spec-raw">${d.raw}</div>
+      <div class="spec-title">${d.title}</div>
+      <div>${d.body}</div>
+      <div class="spec-why">${d.why}</div>
+    `;
+  }
+  specChips.forEach(b => b.addEventListener('click', () => renderSpec(b.dataset.spec)));
+  renderSpec('quota');
+
+  // 2. 서버비 비교 시뮬레이터
+  const slUsers = document.getElementById('sl-users');
+  const slMins = document.getElementById('sl-mins');
+  function fmtUSD(n) {
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(1) + 'M / 월';
+    return '$' + Math.round(n).toLocaleString() + ' / 월';
+  }
+  function fmtKRW(usd) {
+    const won = usd * 1400;
+    if (won >= 1e8) return '약 ' + (won / 1e8).toFixed(1) + '억 원 / 월';
+    return '약 ' + Math.round(won / 1e4).toLocaleString() + '만 원 / 월';
+  }
+  function updateCalc() {
+    const usersMan = Number(slUsers.value); // 만 명
+    const users = usersMan * 10000;
+    const mins = Number(slMins.value);
+    document.getElementById('val-users').textContent = usersMan >= 100 ? (usersMan / 100).toFixed(usersMan % 100 === 0 ? 0 : 1) + '00만 명'.replace('00만 명', '백만 명') : usersMan + '만 명';
+    // cleaner Korean label
+    document.getElementById('val-users').textContent = usersMan >= 1000 ? '1,000만 명' : usersMan.toLocaleString() + '만 명';
+    document.getElementById('val-mins').textContent = mins + '분 / 일';
+
+    // Old: $20/user/month always-on VM
+    const oldCost = users * 20;
+    // New: active ratio = mins / 1440, 3x overcommit on shared compute ($20 * ratio / 3), plus thin disk (~0.6GB * $0.05/GB = $0.03/user)
+    const activeRatio = mins / 1440;
+    const computePerUser = (20 * activeRatio) / 2.5;
+    const storagePerUser = 0.03;
+    const newCost = users * (computePerUser + storagePerUser);
+    const ratio = oldCost / newCost;
+
+    document.getElementById('cost-old').textContent = fmtUSD(oldCost);
+    document.getElementById('cost-old-krw').textContent = fmtKRW(oldCost) + ' (안 써도 24시간 월세 과금)';
+    document.getElementById('cost-new').textContent = fmtUSD(newCost);
+    document.getElementById('cost-new-krw').textContent = fmtKRW(newCost) + ' (활성 시간 공유 + 543MB 씬 디스크)';
+    document.getElementById('cost-ratio').textContent = `📉 추정 컴퓨팅·디스크 비용 약 ${ratio.toFixed(1)}배 절감! — 하루 ${mins}분 쓰는 유저 ${usersMan.toLocaleString()}만 명 기준, 안 쓸 때 얼려 두고(슬립) 쓴 만큼만 저장(씬 디스크)한 효과입니다.`;
+  }
+  slUsers.addEventListener('input', updateCalc);
+  slMins.addEventListener('input', updateCalc);
+  updateCalc();
+</script>
+</body>
+</html>
